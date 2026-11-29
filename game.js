@@ -11613,8 +11613,6 @@ function drawRain(c, w, h, t, storm, amount = 1) {
   for (const [si, s] of SPLASH.entries()) { if (thin(si * 3)) continue; const p = ((t * s.sp + s.ph * 7) % 1), x = s.x * w, y = s.y * h;
     if (p < 0.25) { const q = p / 0.25; c.fillStyle = `rgba(225,236,255,${0.55 * (1 - q)})`; for (let j = -1; j <= 1; j++) circ(c, x + j * (3 + q * 5) * k, y - Math.sin(q * Math.PI) * 5 * k, 1.2 * k); }
     const q2 = p; c.strokeStyle = `rgba(225,236,255,${0.3 * (1 - q2)})`; c.lineWidth = 1 * k; c.beginPath(); c.ellipse(x, y, (2 + q2 * 10) * k, (1 + q2 * 3.5) * k, 0, 0, 7); c.stroke(); }
-  // in a storm, sheets of heavier rain sweep across now and then
-  if (storm) { const sw = (t * 0.07) % 1; c.fillStyle = `rgba(180,195,220,${0.08 * amount})`; c.fillRect((sw * 1.6 - 0.3) * w, 0, w * 0.35, h); }
 }
 // Snow that falls like snow: flakes at three depths (small, slow and faint far off; big, soft and quicker
 // close by), each swaying on its own, blown by a slow changing breeze, some tumbling as they come down.
