@@ -11532,16 +11532,60 @@ function dayWeather(sea, r) {
   if (sea === 'lito') return r < 0.7 ? 'sun' : r < 0.8 ? 'cloud' : r < 0.92 ? 'rain' : 'storm';
   return r < 0.62 ? 'sun' : r < 0.72 ? 'cloud' : r < 0.86 ? 'rain' : 'fog';
 }
-// Over the village: a storm's lightning (and its thunder a moment later), the morning fog that thins as it lifts,
-// the rainbow after rain, and in autumn the cranes going over in a V on their way south.
-let flash = null, nextFlash = 0;
+// A thunderstorm: the lightning is out of sight, so the whole sky just flashes, and its thunder arrives later,
+// five seconds for every mile away (sound is slow), so she can count the seconds and know how far off it was.
+// A near strike flashes brightly and cracks loudly; a far one is a faint flash and a low, soft rumble.
+const SEC_PER_MILE = 5;
+const STORM = { next: 0, t0: -9, miles: 1 };
+// Thunder made from noise: brown noise for the rumble, rolling in uneven swells that die away, plus a sharp
+// tearing crack at the start when it is close. Kept mostly above 100 Hz so a phone's speaker can play it.
+function thunderBuffer(miles) {
+  const sr = actx.sampleRate, near = Math.max(0, (3 - miles) / 2), dur = 4 + miles * 0.8, n = Math.floor(sr * dur), buf = actx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const swells = [[0.12, 1, 0.5]]; for (let i = 0; i < 5; i++) swells.push([0.4 + Math.random() * (dur - 2), 0.3 + Math.random() * 0.6, 0.25 + Math.random() * 0.5]);
+  const cut = 260 + near * 700, k = 1 - Math.exp(-2 * Math.PI * cut / sr), hk = Math.exp(-2 * Math.PI * 70 / sr);
+  let brown = 0, lp = 0, hp = 0, prev = 0, env = 0, pk = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, white = Math.random() * 2 - 1;
+    if (i % 64 === 0) { env = 0; for (const [at, amp, len] of swells) if (t > at - 0.12) env += amp * (t < at ? (t - at + 0.12) / 0.12 : Math.exp(-(t - at) / len)); }
+    brown = (brown + white * 0.04) / 1.004; lp += k * (brown + white * 0.05 - lp);
+    hp = hk * (hp + lp - prev); prev = lp;
+    let v = hp * env;
+    if (near > 0 && t < 0.45) v += white * near * 0.35 * Math.exp(-t / 0.11) * (Math.random() < 0.5 ? 1 : 0.25);
+    v *= Math.min(1, t / 0.02, (dur - t) / 1.2); d[i] = v; if (Math.abs(v) > pk) pk = Math.abs(v);
+  }
+  if (pk > 0) for (let i = 0; i < n; i++) d[i] /= pk;
+  return buf;
+}
+// Scheduled on the audio clock, so it stays on time and waits if the game is put away.
+function thunder(miles, indoors) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume();
+    const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = thunderBuffer(miles);
+    g.gain.value = [0.8, 0.55, 0.36][miles - 1] * (indoors ? 0.6 : 1);
+    src.connect(g); g.connect(actx.destination); src.start(actx.currentTime + miles * SEC_PER_MILE);
+    setTimeout(() => learn('hrim'), miles * SEC_PER_MILE * 1000);
+  } catch (e) {}
+}
+// How bright the sky is right now (0 to 1), starting a new strike when one is due. Whatever shows the sky calls
+// this (the village, or a window indoors). The next strike waits until this one's thunder has finished.
+function stormFlash(indoors) {
+  const t = performance.now() / 1000;
+  if (t > STORM.next) {
+    const first = !STORM.next || t - STORM.next > 30;   // a storm just starting: give her a moment before the first one
+    if (first) { STORM.next = t + 2.5; return 0; }
+    STORM.t0 = t; STORM.miles = 1 + Math.floor(Math.random() * 3); STORM.next = t + STORM.miles * SEC_PER_MILE + 8 + Math.random() * 7;
+    learn('blyskavka'); thunder(STORM.miles, indoors);
+  }
+  // two quick flickers and a slower fading one
+  const q = t - STORM.t0, pulse = (at, amp, fade) => q < at ? 0 : amp * Math.exp(-(q - at) / fade);
+  return q > 1 ? 0 : Math.min(1, Math.max(pulse(0, 0.8, 0.05), pulse(0.16, 1, 0.07), pulse(0.4, 0.55, 0.16))) * [1, 0.75, 0.55][STORM.miles - 1];
+}
+// Over the village: a storm's flashes (and their thunder), the morning fog that thins as it lifts,
+// the rainbow after rain.
 function skyEvents(c, w, h, t, L) {
   const wx = S.wx, Cl = S.clock;
-  if (wx === 'storm') {
-    if (t > nextFlash) { nextFlash = t + 4 + Math.random() * 6; flash = { t0: t, x: w * (0.15 + Math.random() * 0.7), seed: Math.random() * 99 }; learn('blyskavka'); setTimeout(() => { for (let i = 0; i < 4; i++) setTimeout(() => blip(55 + Math.random() * 30, 0.25), i * 90); learn('hrim'); }, 500 + Math.random() * 600); }
-    if (flash && t - flash.t0 < 0.35) { const q = (t - flash.t0) / 0.35; c.fillStyle = `rgba(255,255,255,${0.55 * (1 - q)})`; c.fillRect(0, 0, w, h);
-      if (q < 0.6) { c.strokeStyle = `rgba(255,250,210,${1 - q})`; c.lineWidth = Math.max(2, w / 160); c.beginPath(); let x = flash.x, y = 0; c.moveTo(x, y); const r = seeded(Math.floor(flash.seed * 1000)); while (y < h * 0.55) { x += (r() - 0.5) * w * 0.08; y += h * (0.04 + r() * 0.05); c.lineTo(x, y); } c.stroke(); } }
-  }
+  if (wx === 'storm') { const f = stormFlash(false);
+    if (f > 0.01) { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, `rgba(232,238,255,${0.75 * f})`); g.addColorStop(1, `rgba(220,228,255,${0.35 * f})`); c.fillStyle = g; c.fillRect(0, 0, w, h); } }
   if (wx === 'fog') { const lift = Math.max(0, Math.min(1, (Cl.t - 0.3) / 0.18)), a = 0.7 * (1 - lift);
     if (a > 0.01) { c.fillStyle = `rgba(236,240,244,${a * 0.55})`; c.fillRect(0, 0, w, h); c.fillStyle = `rgba(250,252,253,${a * 0.5})`; for (let i = 0; i < 6; i++) { const x = ((i * 0.27 + t * 0.008 * (1 + i % 3)) % 1.5 - 0.25) * w; ell(c, x, h * (0.15 + i * 0.15), w * 0.55, h * 0.06); } } }
   if (rainbowA() > 0) {
@@ -12673,7 +12717,7 @@ function windowView(c, x0, y0, ww, wh, t, nFlowers, seed, open) {   // open: a d
   if (wx === 'snow') drawSnow(c, ww, wh, t, 0.5, 0.5);
   c.restore();
   if (wx === 'fog') { c.fillStyle = 'rgba(236,240,242,.55)'; c.fillRect(x0, y0, ww, wh); c.fillStyle = 'rgba(255,255,255,.35)'; ell(c, x0 + ((t * 0.02) % 1) * ww, wb - wh * 0.2, ww * 0.5, wh * 0.08); }
-  if (wx === 'storm') { const f = (t * 0.23 + seed * 0.5) % 1; if (f < 0.025) { c.fillStyle = `rgba(255,255,255,${0.7 * (1 - f / 0.025)})`; c.fillRect(x0, y0, ww, wh); } }   // a flash of lightning now and then
+  if (wx === 'storm') { const f = stormFlash(true); if (f > 0.01) { c.fillStyle = `rgba(232,238,255,${0.8 * f})`; c.fillRect(x0, y0, ww, wh); } }   // the sky flashing outside
   if (L.dark > 0) { c.fillStyle = `rgba(14,22,52,${L.dark * 0.45})`; c.fillRect(x0, y0 + wh * 0.5, ww, wh * 0.5); }   // the garden in the dark too
   if (sea === 'zyma' && !open) { c.fillStyle = 'rgba(255,255,255,.7)'; for (const [fx, fy] of [[0, 1], [1, 1], [0, 0], [1, 0]]) ell(c, x0 + fx * ww, y0 + fy * wh, ww * 0.12, wh * 0.1); }   // frost in the corners of the glass
 }
